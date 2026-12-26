@@ -422,3 +422,147 @@ async fn original_uri_without_an_actual_current_track_cannot_confirm_or_resume()
         }
     }
 }
+
+
+#[test]
+fn spotify_player_read_url_requests_market_from_token_for_track_relinking() {
+    assert_eq!(
+        SPOTIFY_PLAYER_READ_URL,
+        "https://api.spotify.com/v1/me/player?market=from_token"
+    );
+    assert!(SPOTIFY_TRACK_START_POLL_ATTEMPTS >= 16);
+}
+
+#[test]
+fn delayed_playback_of_exact_started_track_resolves_commit_unknown_and_unblocks_queue() {
+    let make_entry = |uri: &str| {
+        pending_queue_entry(QueuedTrack {
+            queue_entry_id: format!("entry-{uri}"),
+            queue_batch_id: None,
+            spotify_id: String::new(),
+            spotify_uri: uri.to_string(),
+            spotify_url: String::new(),
+            name: format!("Track {uri}"),
+            artist: String::new(),
+            album_art_url: String::new(),
+            duration_ms: 120_000,
+            added_at_ms: 1,
+            added_by_actor_id: "actor".to_string(),
+            added_by_name: "Sam".to_string(),
+            playlist: None,
+            playlist_position: None,
+            added_by: "Sam".to_string(),
+        })
+    };
+
+    // Direct URI match
+    let mut seed = make_entry(SEED);
+    seed.delivery_state = QueueDeliveryState::CommitUnknown;
+    seed.current_match_state = QueueCurrentMatchState::Eligible;
+    seed.can_remove = false;
+    let mut jam = JamState {
+        active: true,
+        spotify_is_playing: true,
+        queue: vec![seed, make_entry(OTHER)],
+        last_error: Some("Spotify accepted the song but playback could not be confirmed".to_string()),
+        ..JamState::default()
+    };
+
+    let confirmed = resolve_commit_unknown_started_track(&mut jam.queue, SEED, None, true);
+    assert_eq!(confirmed.as_deref(), Some("Track spotify:track:AAAAAAAAAAAAAAAAAAAAAA"));
+    assert_eq!(jam.queue[0].delivery_state, QueueDeliveryState::SpotifyCommitted);
+    assert!(playback_error_can_clear(&jam, false));
+    assert_eq!(
+        queue_frontier_candidate(&jam.queue).unwrap().track.spotify_uri,
+        OTHER
+    );
+
+    // Relinked track match via item.linked_from.uri
+    let mut relinked_seed = make_entry(SEED);
+    relinked_seed.delivery_state = QueueDeliveryState::CommitUnknown;
+    relinked_seed.current_match_state = QueueCurrentMatchState::Eligible;
+    let mut relinked_queue = vec![relinked_seed];
+    let confirmed_relinked =
+        resolve_commit_unknown_started_track(&mut relinked_queue, OTHER, Some(SEED), true);
+    assert_eq!(
+        confirmed_relinked.as_deref(),
+        Some("Track spotify:track:AAAAAAAAAAAAAAAAAAAAAA")
+    );
+    assert_eq!(
+        relinked_queue[0].delivery_state,
+        QueueDeliveryState::SpotifyCommitted
+    );
+}
+
+#[test]
+fn unrelated_paused_or_queued_next_playback_never_resolves_commit_unknown() {
+    let make_unknown = |match_state: QueueCurrentMatchState| {
+        let mut entry = pending_queue_entry(QueuedTrack {
+            queue_entry_id: "entry-seed".to_string(),
+            queue_batch_id: None,
+            spotify_id: String::new(),
+            spotify_uri: SEED.to_string(),
+            spotify_url: String::new(),
+            name: "Seed".to_string(),
+            artist: String::new(),
+            album_art_url: String::new(),
+            duration_ms: 120_000,
+            added_at_ms: 1,
+            added_by_actor_id: "actor".to_string(),
+            added_by_name: "Sam".to_string(),
+            playlist: None,
+            playlist_position: None,
+            added_by: "Sam".to_string(),
+        });
+        entry.delivery_state = QueueDeliveryState::CommitUnknown;
+        entry.current_match_state = match_state;
+        entry.can_remove = false;
+        vec![entry]
+    };
+
+    // Unrelated personal song playing on Spotify must never resolve CommitUnknown
+    let mut wrong_song = make_unknown(QueueCurrentMatchState::Eligible);
+    assert!(resolve_commit_unknown_started_track(&mut wrong_song, OTHER, None, true).is_none());
+    assert_eq!(wrong_song[0].delivery_state, QueueDeliveryState::CommitUnknown);
+
+    // Paused playback of the intended song must not resolve CommitUnknown
+    let mut paused = make_unknown(QueueCurrentMatchState::Eligible);
+    assert!(resolve_commit_unknown_started_track(&mut paused, SEED, None, false).is_none());
+    assert_eq!(paused[0].delivery_state, QueueDeliveryState::CommitUnknown);
+
+    // Empty current_uri with linked_from.uri must not resolve CommitUnknown
+    let mut empty_current = make_unknown(QueueCurrentMatchState::Eligible);
+    assert!(resolve_commit_unknown_started_track(&mut empty_current, "", Some(SEED), true).is_none());
+    assert_eq!(empty_current[0].delivery_state, QueueDeliveryState::CommitUnknown);
+
+    // QueuedNext (AwaitingTransition) CommitUnknown must never be resolved by StartedCurrent logic
+    let mut queued_next = make_unknown(QueueCurrentMatchState::AwaitingTransition);
+    assert!(resolve_commit_unknown_started_track(&mut queued_next, SEED, None, true).is_none());
+    assert_eq!(queued_next[0].delivery_state, QueueDeliveryState::CommitUnknown);
+}
+
+#[test]
+fn effective_queue_match_uri_falls_back_to_relinked_original_uri() {
+    let entry = pending_queue_entry(QueuedTrack {
+        queue_entry_id: "entry-seed".to_string(),
+        queue_batch_id: None,
+        spotify_id: String::new(),
+        spotify_uri: SEED.to_string(),
+        spotify_url: String::new(),
+        name: "Seed".to_string(),
+        artist: String::new(),
+        album_art_url: String::new(),
+        duration_ms: 120_000,
+        added_at_ms: 1,
+        added_by_actor_id: "actor".to_string(),
+        added_by_name: "Sam".to_string(),
+        playlist: None,
+        playlist_position: None,
+        added_by: "Sam".to_string(),
+    });
+    let queue = vec![entry];
+    assert_eq!(effective_queue_match_uri(&queue, SEED, None), SEED);
+    assert_eq!(effective_queue_match_uri(&queue, OTHER, Some(SEED)), SEED);
+    assert_eq!(effective_queue_match_uri(&queue, OTHER, None), OTHER);
+    assert_eq!(effective_queue_match_uri(&queue, "", Some(SEED)), "");
+}
