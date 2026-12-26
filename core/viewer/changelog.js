@@ -8,6 +8,15 @@
 
 var ECHO_CHANGELOG = [
   {
+    version: "2026-12-26",
+    title: "Spotify Controls Stay on the Source PC",
+    notes: [
+      "Connect Spotify and Refresh Spotify Access now appear only on the Spotify source PC.",
+      "Friends see a short status instead, such as Host needs to connect Spotify, and can still use shared Jam features.",
+      "On the source PC, Preview as Friend shows the friend view. Friend Preview · Exit returns the source PC controls."
+    ]
+  },
+  {
     version: "2026-11-23",
     title: "Sign-On and Sign-Off Alerts",
     notes: [

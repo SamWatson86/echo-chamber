@@ -34,6 +34,8 @@ var _jamSourceLocalControlPending = false;
 var _jamStartPending = false;
 var _jamSourceLocalControlLegacy = false;
 var _jamSourceLocalControlsBound = false;
+var _friendPreviewEnabled = false;
+var _friendPreviewControlsBound = false;
 var _jamSourceLocalPollTimer = null;
 var _jamRelayMuteNoticeShown = false;
 var _jamStateRequestGate = (window.EchoJamSessionState && window.EchoJamSessionState.createLatestRequestGate)
@@ -146,6 +148,56 @@ function jamSourceLocalErrorMessage(error) {
   return message || "Unknown native control error";
 }
 
+
+function isRealJamSourceHost() {
+  return !!_jamSourceLocalControl && _jamSourceLocalControl.is_source_host === true;
+}
+
+function isEffectiveJamSourceHost() {
+  if (!isRealJamSourceHost()) {
+    _friendPreviewEnabled = false;
+    return false;
+  }
+  return !_friendPreviewEnabled;
+}
+
+function setFriendPreviewEnabled(enabled) {
+  if (!isRealJamSourceHost()) {
+    _friendPreviewEnabled = false;
+  } else {
+    _friendPreviewEnabled = enabled === true;
+  }
+  renderJamSourceLocalControl();
+  renderJamSpotifySetup();
+  renderJamLibrarySetup();
+  if (_jamState) renderJamPanel();
+  else applyFriendSpotifyStatusText();
+}
+
+function applyFriendSpotifyStatusText() {
+  var statusEl = document.getElementById("jam-spotify-status");
+  if (!statusEl || isEffectiveJamSourceHost()) return;
+  var connected = !!_jamState && _jamState.spotify_connected === true;
+  if (!connected) statusEl.textContent = "Host needs to connect Spotify";
+}
+
+function bindFriendPreviewControls() {
+  if (_friendPreviewControlsBound) return;
+  _friendPreviewControlsBound = true;
+  document.querySelectorAll("[data-friend-preview-toggle]").forEach(function(button) {
+    button.addEventListener("click", function() {
+      if (!isRealJamSourceHost()) return;
+      setFriendPreviewEnabled(true);
+    });
+  });
+  document.querySelectorAll("[data-friend-preview-banner]").forEach(function(button) {
+    button.addEventListener("click", function() {
+      if (!isRealJamSourceHost()) return;
+      setFriendPreviewEnabled(false);
+    });
+  });
+}
+
 function renderJamSourceLocalControl() {
   var state = _jamSourceLocalControl;
   var isSourceHost = !!state && state.is_source_host === true;
@@ -179,9 +231,20 @@ function renderJamSourceLocalControl() {
     }
   }
 
+  if (!isRealJamSourceHost()) _friendPreviewEnabled = false;
+  var showSourceControls = isEffectiveJamSourceHost();
+
   document.querySelectorAll("[data-jam-source-local-card]").forEach(function(card) {
-    card.hidden = !isSourceHost;
-    card.classList.toggle("hidden", !isSourceHost);
+    card.hidden = !showSourceControls;
+    card.classList.toggle("hidden", !showSourceControls);
+  });
+  document.querySelectorAll("[data-friend-preview-toggle]").forEach(function(button) {
+    button.hidden = !showSourceControls;
+  });
+  document.querySelectorAll("[data-friend-preview-banner]").forEach(function(banner) {
+    var showBanner = isRealJamSourceHost() && _friendPreviewEnabled;
+    banner.hidden = !showBanner;
+    banner.classList.toggle("hidden", !showBanner);
   });
   document.querySelectorAll("[data-jam-source-local-status]").forEach(function(el) {
     el.textContent = status;
@@ -311,6 +374,7 @@ async function setJamSourceLocalControl(setting, enabled) {
 function bindJamSourceLocalControls() {
   if (_jamSourceLocalControlsBound) return;
   _jamSourceLocalControlsBound = true;
+  bindFriendPreviewControls();
   document.querySelectorAll("[data-jam-source-takeover-toggle]").forEach(function(input) {
     input.addEventListener("change", function() {
       setJamSourceLocalControl("takeover", input.checked);
@@ -595,8 +659,14 @@ function renderJamSpotifySetup() {
     if (guidance.textContent !== message) guidance.textContent = message;
   }
   var connectBtn = document.getElementById("jam-connect-spotify");
+  var showSpotifyAuth = isEffectiveJamSourceHost();
+  if (guidance && reconnectRequired && !showSpotifyAuth) {
+    var friendGuidance = "The Spotify host needs to reconnect once before Echo can start a song from idle. Music already playing can keep going.";
+    if (guidance.textContent !== friendGuidance) guidance.textContent = friendGuidance;
+  }
   if (connectBtn) {
-    connectBtn.style.display = "";
+    connectBtn.hidden = !showSpotifyAuth;
+    connectBtn.style.display = showSpotifyAuth ? "" : "none";
     connectBtn.textContent = reconnectRequired
       ? "Reconnect Spotify"
       : contract.spotifyConnected ? "Refresh Spotify Access" : "Connect Spotify";
@@ -627,7 +697,9 @@ function renderJamLibrarySetup() {
   card.classList.toggle("needs-access", access === "required");
   card.classList.toggle("first-use", firstUse);
   card.classList.toggle("compact", compact);
-  refresh.hidden = access === "authorized";
+  var showSpotifyAuth = isEffectiveJamSourceHost();
+  refresh.hidden = access === "authorized" || !showSpotifyAuth;
+  refresh.style.display = refresh.hidden ? "none" : "";
   importButton.hidden = access !== "authorized";
   importButton.classList.toggle("jam-primary-btn", firstUse);
   importButton.classList.toggle("jam-secondary-btn", !firstUse);
@@ -637,7 +709,15 @@ function renderJamLibrarySetup() {
       ? "Grant Spotify Library Access"
       : "Refresh Spotify Access";
 
-  if (access === "required") {
+  if (!showSpotifyAuth && access !== "authorized") {
+    if (access === "disconnected") {
+      title.textContent = "Spotify Library";
+      description.textContent = "The host needs to connect Spotify before library sync is available.";
+    } else {
+      title.textContent = "Spotify Library access";
+      description.textContent = "The host needs to refresh Spotify access before library sync is available.";
+    }
+  } else if (access === "required") {
     title.textContent = "Spotify Library access required";
     description.textContent = "Grant read access to copy your Liked Songs and saved playlists into shared Echo Favorites.";
   } else if (access === "disconnected") {
@@ -3422,7 +3502,11 @@ function renderJamPanel() {
   // Spotify status
   var statusEl = document.getElementById("jam-spotify-status");
   if (statusEl) {
-    statusEl.textContent = _jamState.spotify_connected ? "Spotify Connected" : "Not Connected";
+    if (!isEffectiveJamSourceHost() && !_jamState.spotify_connected) {
+      statusEl.textContent = "Host needs to connect Spotify";
+    } else {
+      statusEl.textContent = _jamState.spotify_connected ? "Spotify Connected" : "Not Connected";
+    }
     statusEl.className = "jam-spotify-status " + (_jamState.spotify_connected ? "connected" : "");
   }
 
