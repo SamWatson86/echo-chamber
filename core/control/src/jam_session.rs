@@ -39,7 +39,8 @@ const SPOTIFY_CONNECT_REGISTRATION_POLL_ATTEMPTS: usize = 4;
 const SPOTIFY_CONNECT_REPAIR_DEADLINE: Duration = Duration::from_secs(15);
 const SOURCE_START_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
 const SPOTIFY_COMMITTED_QUEUE_FRONTIER: usize = 2;
-const SPOTIFY_TRACK_START_POLL_ATTEMPTS: usize = 8;
+const SPOTIFY_PLAYER_READ_URL: &str = "https://api.spotify.com/v1/me/player?market=from_token";
+const SPOTIFY_TRACK_START_POLL_ATTEMPTS: usize = 16;
 const SPOTIFY_TRACK_START_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const MAX_QUEUE_REMOVAL_ENTRIES: usize = 1_000;
 const SPOTIFY_LIBRARY_SCOPES: [&str; 3] = [
@@ -1555,7 +1556,7 @@ async fn bind_spotify_playback_to_device(
     let response = spotify_api_request(
         state,
         reqwest::Method::GET,
-        "https://api.spotify.com/v1/me/player",
+        SPOTIFY_PLAYER_READ_URL,
         None,
     )
     .await?;
@@ -3187,6 +3188,48 @@ fn playback_error_can_clear(jam: &JamState, uncertain_skip_pending: bool) -> boo
         && jam.spotify_start_error.is_none()
 }
 
+fn resolve_commit_unknown_started_track(
+    queue: &mut [JamQueueEntry],
+    current_uri: &str,
+    original_uri: Option<&str>,
+    is_playing: bool,
+) -> Option<String> {
+    if !is_playing || current_uri.trim().is_empty() {
+        return None;
+    }
+    let entry = queue.first_mut()?;
+    if entry.delivery_state != QueueDeliveryState::CommitUnknown
+        || entry.current_match_state != QueueCurrentMatchState::Eligible
+    {
+        return None;
+    }
+    let matches_track = entry.track.spotify_uri == current_uri
+        || original_uri
+            .filter(|uri| !uri.trim().is_empty())
+            .is_some_and(|orig| entry.track.spotify_uri == orig);
+    if !matches_track {
+        return None;
+    }
+    entry.delivery_state = QueueDeliveryState::SpotifyCommitted;
+    Some(entry.track.name.clone())
+}
+
+fn effective_queue_match_uri<'a>(
+    queue: &[JamQueueEntry],
+    current_uri: &'a str,
+    original_uri: Option<&'a str>,
+) -> &'a str {
+    if let Some(orig) = original_uri.filter(|uri| !uri.trim().is_empty()) {
+        if !current_uri.trim().is_empty()
+            && !queue.iter().any(|entry| entry.track.spotify_uri == current_uri)
+            && queue.iter().any(|entry| entry.track.spotify_uri == orig)
+        {
+            return orig;
+        }
+    }
+    current_uri
+}
+
 fn retire_stale_frontier_for_queue_placement(
     jam: &mut JamState,
     observation: &SpotifyPlacementObservation,
@@ -3300,7 +3343,7 @@ pub(crate) async fn jam_state(
         let resp_result = spotify_api_request(
             &state,
             reqwest::Method::GET,
-            "https://api.spotify.com/v1/me/player",
+            SPOTIFY_PLAYER_READ_URL,
             None,
         )
         .await;
@@ -3328,6 +3371,10 @@ pub(crate) async fn jam_state(
                 if let Ok(data) = resp.json::<serde_json::Value>().await {
                     let item = &data["item"];
                     let current_uri = item["uri"].as_str().unwrap_or("").to_string();
+                    let original_uri = item["linked_from"]["uri"]
+                        .as_str()
+                        .filter(|uri| !uri.trim().is_empty())
+                        .map(str::to_string);
                     let (current_spotify_id, canonical_uri, canonical_url) =
                         spotify_track_identity(item);
                     let np = NowPlayingInfo {
@@ -3403,6 +3450,26 @@ pub(crate) async fn jam_state(
                         if uncertain_skip_observed && !uncertain_skip_pending {
                             jam.last_error = None;
                         }
+                        if !uncertain_skip_observed && !jam.queue_control_stopped {
+                            if let Some(confirmed_name) = resolve_commit_unknown_started_track(
+                                &mut jam.queue,
+                                &current_uri,
+                                original_uri.as_deref(),
+                                np.is_playing,
+                            ) {
+                                jam.queue_revision = jam.queue_revision.wrapping_add(1);
+                                info!(
+                                    "Jam: confirmed delayed Spotify start for '{}'",
+                                    confirmed_name
+                                );
+                            }
+                        }
+                        let queue_match_uri = effective_queue_match_uri(
+                            &jam.queue,
+                            &current_uri,
+                            original_uri.as_deref(),
+                        )
+                        .to_string();
                         jam.spotify_is_playing = np.is_playing;
                         if np.is_playing {
                             jam.audio_expected_since
@@ -3416,9 +3483,10 @@ pub(crate) async fn jam_state(
                         // Only observed playback on the bound device can advance Echo's
                         // display queue. External items never drain queued Echo tracks.
                         if repeated_occurrence && !uncertain_skip_observed {
-                            if let Some(removed) =
-                                advance_repeated_committed_occurrence(&mut jam.queue, &current_uri)
-                            {
+                            if let Some(removed) = advance_repeated_committed_occurrence(
+                                &mut jam.queue,
+                                &queue_match_uri,
+                            ) {
                                 jam.queue_revision = jam.queue_revision.wrapping_add(1);
                                 info!("Jam: advanced repeated queue occurrence '{}'", removed.name);
                             }
@@ -3426,7 +3494,7 @@ pub(crate) async fn jam_state(
                         if !uncertain_skip_observed
                             && observe_queue_current_transition(
                                 &mut jam.queue,
-                                &current_uri,
+                                &queue_match_uri,
                                 repeated_occurrence,
                             )
                         {
@@ -3435,7 +3503,7 @@ pub(crate) async fn jam_state(
                         let removed_tracks = if uncertain_skip_observed {
                             Vec::new()
                         } else {
-                            reconcile_queue_to_current(&mut jam.queue, &current_uri)
+                            reconcile_queue_to_current(&mut jam.queue, &queue_match_uri)
                         };
                         if !removed_tracks.is_empty() {
                             jam.queue_revision = jam.queue_revision.wrapping_add(1);
@@ -3469,7 +3537,7 @@ pub(crate) async fn jam_state(
                             (!np.spotify_id.is_empty()).then_some(np.spotify_id.as_str());
                         let queued_track = (!uncertain_skip_pending)
                             .then(|| {
-                                committed_queue_track_matching_current(&jam.queue, &current_uri)
+                                committed_queue_track_matching_current(&jam.queue, &queue_match_uri)
                             })
                             .flatten();
                         history_observation = (!uncertain_skip_pending)
@@ -3916,6 +3984,7 @@ where
     let mut resumed = false;
     let mut resume_error = None;
     let mut detail = "Spotify did not start the requested song";
+    let mut last_observation: Option<SpotifyPlacementObservation> = None;
     for attempt in 0..attempts {
         let observation = observe()
             .await
@@ -3949,6 +4018,7 @@ where
                 detail = "Spotify is still on a different song";
             }
         }
+        last_observation = Some(observation);
         if attempt + 1 < attempts && !interval.is_zero() {
             tokio::time::sleep(interval).await;
         }
@@ -3957,6 +4027,18 @@ where
         .as_ref()
         .map(|(status, message)| (*status, message.as_str()))
         .unwrap_or((StatusCode::SERVICE_UNAVAILABLE, detail));
+    if let Some(obs) = last_observation.as_ref() {
+        warn!(
+            "Spotify start confirmation timed out after {} attempts: expected_uri={} observed_uri={:?} linked_from_uri={:?} bound_device={} is_playing={} detail={}",
+            attempts,
+            spotify_uri,
+            obs.current_uri,
+            obs.original_uri,
+            obs.bound_device,
+            obs.is_playing,
+            detail
+        );
+    }
     Err(unconfirmed_spotify_start(status, detail))
 }
 
