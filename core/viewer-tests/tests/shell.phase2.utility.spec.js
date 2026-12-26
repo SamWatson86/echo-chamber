@@ -736,14 +736,14 @@ async function openJam(page) {
 }
 
 async function showSourcePcControls(page) {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     if (_jamPollTimer) {
       clearInterval(_jamPollTimer);
       _jamPollTimer = null;
     }
-    _jamSourceLocalControlPending = false;
-    _jamSourceLocalControlLegacy = false;
-    _jamSourceLocalControl = {
+    // Browser fixtures have no Tauri IPC, so Jam polls would otherwise reset
+    // this page to a non-source client and hide the source-PC Spotify controls.
+    const sourceControl = {
       is_source_host: true,
       takeover_enabled: true,
       monitor_enabled: true,
@@ -752,7 +752,20 @@ async function showSourcePcControls(page) {
       target_device_name: "Phase 2 Spotify fixture",
       last_error: "",
     };
+    hasTauriIPC = () => true;
+    const previousInvoke = typeof tauriInvoke === "function" ? tauriInvoke : null;
+    tauriInvoke = async (command, args) => {
+      if (command === "get_jam_source_local_control") return { ...sourceControl };
+      if (previousInvoke) return previousInvoke(command, args);
+      return null;
+    };
+    _jamSourceLocalControlPending = false;
+    _jamSourceLocalControlLegacy = false;
+    await refreshJamSourceLocalControl(true);
     renderJamSourceLocalControl();
+    renderJamSpotifySetup();
+    renderJamLibrarySetup();
+    if (_jamState) renderJamPanel();
   });
   await expect(page.locator("#jam-panel [data-jam-source-local-card]")).toBeVisible();
 }
@@ -2696,6 +2709,8 @@ test("Jam browser tabs are keyboard navigable and history remains available whil
   await openPhaseTwoViewer(page);
   await openJam(page);
 
+  await expect(page.locator("#jam-connect-spotify")).toBeHidden();
+  await showSourcePcControls(page);
   await expect(page.locator("#jam-connect-spotify")).toBeVisible();
   await expect(page.locator("#jam-connect-spotify")).toHaveText("Refresh Spotify Access");
   const spotifyAttribution = page.locator(".jam-spotify-attribution");
@@ -3345,6 +3360,15 @@ test("disconnected Spotify Library presents only the connect action", async ({ p
   await page.evaluate(async () => { await fetchJamState(); });
   await page.locator("#jam-view-library-tab").click();
 
+  await expect(page.locator("#jam-spotify-status")).toHaveText("Host needs to connect Spotify");
+  await expect(page.locator("#jam-library-import-card strong")).toHaveText("Spotify Library");
+  await expect(page.locator("#jam-library-import-card")).toContainText(
+    "The host needs to connect Spotify before library sync is available.",
+  );
+  await expect(page.locator("#jam-library-refresh-spotify")).toBeHidden();
+  await expect(page.locator("#jam-import-spotify")).toBeHidden();
+
+  await showSourcePcControls(page);
   await expect(page.locator("#jam-library-import-card strong")).toHaveText("Connect your Spotify Library");
   await expect(page.locator("#jam-library-refresh-spotify")).toHaveText("Connect Spotify");
   await expect(page.locator("#jam-library-refresh-spotify")).toBeVisible();
@@ -3373,6 +3397,13 @@ test("Jam idle-start setup reuses Spotify reconnect without blocking current pla
 
   const guidance = page.locator("#jam-spotify-start-guidance");
   const reconnect = page.locator("#jam-connect-spotify");
+  await expect(guidance).toBeVisible();
+  await expect(guidance).toHaveText(
+    "The Spotify host needs to reconnect once before Echo can start a song from idle. Music already playing can keep going.",
+  );
+  await expect(reconnect).toBeHidden();
+
+  await showSourcePcControls(page);
   await expect(guidance).toBeVisible();
   await expect(guidance).toContainText("same Premium account as the source PC");
   await expect(reconnect).toHaveText("Reconnect Spotify");
@@ -3410,6 +3441,14 @@ test("stale Spotify authorization presents only the library-access action", asyn
   await openJam(page);
   await page.locator("#jam-view-library-tab").click();
 
+  await expect(page.locator("#jam-library-import-card strong")).toHaveText("Spotify Library access");
+  await expect(page.locator("#jam-library-import-card")).toContainText(
+    "The host needs to refresh Spotify access before library sync is available.",
+  );
+  await expect(page.locator("#jam-library-refresh-spotify")).toBeHidden();
+  await expect(page.locator("#jam-import-spotify")).toBeHidden();
+
+  await showSourcePcControls(page);
   await expect(page.locator("#jam-library-import-card")).toHaveClass(/needs-access/);
   await expect(page.locator("#jam-library-import-card strong")).toHaveText("Spotify Library access required");
   await expect(page.locator("#jam-library-import-card")).toContainText(
@@ -3456,6 +3495,13 @@ test("backend Library-scope errors switch Import to reauthorization guidance", a
 
   await page.locator("#jam-import-spotify").click();
   await expect(page.locator("#jam-library-status")).toHaveText(model.importError.message);
+  await expect(page.locator("#jam-library-import-card strong")).toHaveText("Spotify Library access");
+  await expect(page.locator("#jam-library-import-card")).toContainText(
+    "The host needs to refresh Spotify access before library sync is available.",
+  );
+  await expect(page.locator("#jam-library-refresh-spotify")).toBeHidden();
+
+  await showSourcePcControls(page);
   await expect(page.locator("#jam-library-import-card strong")).toHaveText("Spotify Library access required");
   await expect(page.locator("#jam-library-refresh-spotify")).toHaveText("Grant Spotify Library Access");
   await expect(page.locator("#jam-import-spotify")).toBeHidden();
