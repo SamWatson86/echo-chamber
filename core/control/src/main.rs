@@ -68,6 +68,9 @@ pub(crate) struct AppState {
     pub(crate) avatars_dir: PathBuf,
     pub(crate) chimes: Arc<Mutex<HashMap<String, ChimeEntry>>>, // key: "identityBase-enter" or "identityBase-exit"
     pub(crate) chimes_dir: PathBuf,
+    /// profile key (device id) -> owning installation (echo actor id or participant auth id)
+    pub(crate) profile_owners: Arc<Mutex<HashMap<String, String>>>,
+    pub(crate) profile_owners_path: PathBuf,
     pub(crate) client_stats: Arc<Mutex<HashMap<String, ClientStats>>>,
     pub(crate) joined_at: Arc<Mutex<HashMap<String, u64>>>, // identity -> join timestamp
     pub(crate) session_log_dir: PathBuf,
@@ -243,6 +246,11 @@ async fn main() {
         .parent()
         .unwrap_or(std::path::Path::new("."))
         .join("chimes");
+    // Device-keyed avatar/chime ownership claims (trust on first authenticated write).
+    let profile_owners_path = avatars_dir
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("profile-owners.json");
     fs::create_dir_all(&chimes_dir).ok();
     let mut existing_chimes: HashMap<String, ChimeEntry> = HashMap::new();
     if let Ok(entries) = fs::read_dir(&chimes_dir) {
@@ -546,6 +554,8 @@ async fn main() {
         avatars_dir,
         chimes: Arc::new(Mutex::new(existing_chimes)),
         chimes_dir,
+        profile_owners: Arc::new(Mutex::new(chat::load_profile_owners(&profile_owners_path))),
+        profile_owners_path,
         client_stats: Arc::new(Mutex::new(HashMap::new())),
         joined_at: Arc::new(Mutex::new(HashMap::new())),
         session_log_dir: session_log_dir.clone(),
@@ -1006,6 +1016,18 @@ pub(crate) fn is_generated_chat_upload_name(file_name: &str) -> bool {
             .unwrap_or(false)
 }
 
+/// LiveKit credentials must be configured explicitly. The old fallback to the
+/// literal strings "LK_API_KEY"/"LK_API_SECRET" meant a missing setting silently
+/// signed participant tokens with a publicly known secret.
+fn require_livekit_credential(name: &str, value: Option<String>) -> String {
+    match value {
+        Some(value) if !value.trim().is_empty() => value,
+        _ => panic!(
+            "{name} is not set or empty; refusing to start the control plane with a default LiveKit credential"
+        ),
+    }
+}
+
 fn load_config() -> Config {
     let host = std::env::var("CORE_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());
     let port = std::env::var("CORE_PORT")
@@ -1024,9 +1046,9 @@ fn load_config() -> Config {
         .ok()
         .filter(|secret| !secret.trim().is_empty());
 
-    let livekit_api_key = std::env::var("LK_API_KEY").unwrap_or_else(|_| "LK_API_KEY".to_string());
+    let livekit_api_key = require_livekit_credential("LK_API_KEY", std::env::var("LK_API_KEY").ok());
     let livekit_api_secret =
-        std::env::var("LK_API_SECRET").unwrap_or_else(|_| "LK_API_SECRET".to_string());
+        require_livekit_credential("LK_API_SECRET", std::env::var("LK_API_SECRET").ok());
     let livekit_token_ttl_secs = std::env::var("LK_TOKEN_TTL_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -1210,5 +1232,31 @@ mod lifecycle_tests {
             Some("binding-old")
         );
         assert_eq!(auto_end, None);
+    }
+}
+
+#[cfg(test)]
+mod livekit_credential_tests {
+    use super::require_livekit_credential;
+
+    #[test]
+    fn configured_livekit_credentials_are_used_verbatim() {
+        assert_eq!(
+            require_livekit_credential("LK_API_KEY", Some("configured-key".to_string())),
+            "configured-key"
+        );
+    }
+
+    #[test]
+    fn missing_livekit_credentials_stop_startup() {
+        for name in ["LK_API_KEY", "LK_API_SECRET"] {
+            for value in [None, Some(String::new()), Some("   ".to_string())] {
+                let name = name.to_string();
+                let result = std::panic::catch_unwind(move || {
+                    require_livekit_credential(&name, value);
+                });
+                assert!(result.is_err(), "missing credential must not fall back");
+            }
+        }
     }
 }

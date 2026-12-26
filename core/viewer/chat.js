@@ -656,10 +656,9 @@ async function saveChatMessage(message) {
     const controlUrl = controlUrlInput?.value || "https://127.0.0.1:9443";
     await fetch(`${controlUrl}/api/chat/message`, {
       method: "POST",
-      headers: {
-        "Authorization": `Bearer ${adminToken}`,
+      headers: echoParticipantWriteHeaders({
         "Content-Type": "application/json"
-      },
+      }),
       body: JSON.stringify(message)
     });
   } catch (err) {
@@ -675,7 +674,7 @@ async function deleteChatMessage(message) {
     var controlUrl = controlUrlInput?.value || "https://127.0.0.1:9443";
     await fetch(controlUrl + "/api/chat/delete", {
       method: "POST",
-      headers: { "Authorization": "Bearer " + adminToken, "Content-Type": "application/json" },
+      headers: echoParticipantWriteHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id: message.id, identity: room.localParticipant.identity, room: currentRoomName })
     });
   } catch (err) {
