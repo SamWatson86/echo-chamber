@@ -606,3 +606,13 @@ if (typeof module === "object" && module.exports) {
     createParticipantTokenLifecycle,
   };
 }
+
+// The shared login token proves room membership but not who the caller is.
+// Chat and profile writes also send the caller's participant token so the
+// server can bind the request to the authenticated participant.
+function echoParticipantWriteHeaders(extra) {
+  return Object.assign({
+    "Authorization": "Bearer " + adminToken,
+    "X-Echo-Participant-Token": currentAccessToken || ""
+  }, extra || {});
+}

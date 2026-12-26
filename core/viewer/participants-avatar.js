@@ -1560,10 +1560,9 @@ async function uploadAvatar(file) {
     var deviceId = getLocalDeviceId();
     const res = await fetch(apiUrl(`/api/avatar/upload?identity=${encodeURIComponent(deviceId)}`), {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
+      headers: echoParticipantWriteHeaders({
         "Content-Type": uploadMime
-      },
+      }),
       body: uploadBlob
     });
     const data = await res.json().catch(() => ({}));

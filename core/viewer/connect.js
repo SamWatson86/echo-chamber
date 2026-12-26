@@ -2164,7 +2164,7 @@ async function connectToRoom({
               // Re-upload under deviceId
               await fetch(apiUrl("/api/avatar/upload?identity=" + encodeURIComponent(_deviceId)), {
                 method: "POST",
-                headers: { Authorization: "Bearer " + adminToken, "Content-Type": blob.type || "image/jpeg" },
+                headers: echoParticipantWriteHeaders({ "Content-Type": blob.type || "image/jpeg" }),
                 body: blob
               });
               // Update local storage to point to new server path
@@ -2187,7 +2187,7 @@ async function connectToRoom({
                 var chimeBlob = await oldChime.blob();
                 await fetch(apiUrl("/api/chime/upload?identity=" + encodeURIComponent(_deviceId) + "&kind=" + ck), {
                   method: "POST",
-                  headers: { Authorization: "Bearer " + adminToken, "Content-Type": chimeBlob.type || "audio/mpeg" },
+                  headers: echoParticipantWriteHeaders({ "Content-Type": chimeBlob.type || "audio/mpeg" }),
                   body: chimeBlob
                 });
                 debugLog("[device-profile] migrated server chime " + ck + " from " + identityBase + " to " + _deviceId);
@@ -2653,7 +2653,7 @@ function buildChimeSettingsUI() {
           var chimeKey = chimeKeys[ki];
           var res = await fetch(apiUrl("/api/chime/upload?identity=" + encodeURIComponent(chimeKey) + "&kind=" + kind), {
             method: "POST",
-            headers: { Authorization: "Bearer " + adminToken, "Content-Type": mime },
+            headers: echoParticipantWriteHeaders({ "Content-Type": mime }),
             body: file
           });
           var data = await res.json().catch(function() { return {}; });
@@ -2695,7 +2695,7 @@ function buildChimeSettingsUI() {
           var chimeKey = chimeKeys[di];
           await fetch(apiUrl("/api/chime/delete"), {
             method: "POST",
-            headers: { Authorization: "Bearer " + adminToken, "Content-Type": "application/json" },
+            headers: echoParticipantWriteHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ identity: chimeKey, kind: kind })
           });
           chimeBufferCache.delete(chimeKey + "-" + kind);
