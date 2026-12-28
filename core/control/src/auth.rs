@@ -443,6 +443,9 @@ pub async fn issue_token(
         payload.room, payload.identity
     );
     ensure_admin(&state, &headers)?;
+    if payload.identity == crate::transcribe::RECORDER {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if payload.name.as_deref().is_some_and(|name| {
         name.chars()
             .take(MAX_JAM_ACTOR_DISPLAY_NAME_CHARS + 1)
@@ -638,7 +641,7 @@ pub(crate) fn ensure_livekit_active_participant(
         .ok_or(StatusCode::UNAUTHORIZED)
 }
 
-fn active_participant_from_maps(
+pub(crate) fn active_participant_from_maps(
     claims: &LiveKitClaims,
     participants: &HashMap<String, crate::ParticipantEntry>,
     bindings: &HashMap<String, crate::ParticipantBinding>,

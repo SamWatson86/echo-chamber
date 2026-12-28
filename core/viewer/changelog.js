@@ -8,6 +8,14 @@
 
 var ECHO_CHANGELOG = [
   {
+    version: "2026-12-28",
+    title: "Room transcription",
+    notes: [
+      "Sam can start a private, timestamped transcript. You’ll see a notice while your room is being transcribed, including when you join partway through.",
+      "Echo processes microphone speech locally on the server and saves text with each speaker’s name. Screen audio and music playback are excluded. No audio recording is kept."
+    ]
+  },
+  {
     version: "2026-12-26",
     title: "Spotify Controls Stay on the Source PC",
     notes: [

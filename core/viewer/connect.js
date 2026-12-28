@@ -965,6 +965,7 @@ async function connectToRoom({
       _isReconnecting = false;
       androidFirefoxRoomDisconnectRecovery?.handleConnected({ room: newRoom });
       resetAndroidFirefoxRecoveryMicIntent();
+      window.EchoTranscribe?.notice(newRoom.remoteParticipants?.has?.("echo$transcriber"));
       setStatus("Reconnected");
       recordActiveRoomDiagnostic(newRoom, () => logEvent("reconnected", ""));
       debugLog("[reconnect] room reconnected — cancelling pending disconnects");
@@ -1307,6 +1308,10 @@ async function connectToRoom({
       debugLog("[room-generation] ignored replaced participant connected");
       return;
     }
+    if (participant.identity === "echo$transcriber") {
+      window.EchoTranscribe?.notice(true);
+      return;
+    }
     console.log('[PARTICIPANT] connected: ' + participant.identity);
     if (participant.identity.endsWith('$screen')) {
       debugLog('[screen-merge] $screen companion joined: ' + participant.identity);
@@ -1442,6 +1447,10 @@ async function connectToRoom({
     const key = participant.identity;
     if (!isCurrentCameraDisconnectGeneration(key, participant, newRoom)) {
       debugLog(`[reconnect] ignored stale participant disconnect for ${key}`);
+      return;
+    }
+    if (key === "echo$transcriber") {
+      window.EchoTranscribe?.notice(false);
       return;
     }
     // LiveKit removes departed participants from its registry before emitting
@@ -2002,6 +2011,7 @@ async function connectToRoom({
         : Array.isArray(room.remoteParticipants) ? room.remoteParticipants : [])
     : [];
   remoteList.forEach((participant) => {
+    if (participant.identity === "echo$transcriber") return;
     ensureParticipantCard(participant);
     attachParticipantTracks(participant);
     // Detect existing screen shares and expose the viewer-local Stage action.
@@ -2111,6 +2121,7 @@ async function connectToRoom({
   loadSoundboardList().catch(() => {});
   loadChatHistory(roomId);
   startHeartbeat();
+  window.EchoTranscribe?.notice(room.remoteParticipants?.has?.("echo$transcriber"));
   startRoomStatusPolling();
   refreshRoomList(controlUrl, adminToken, roomId).catch(() => {});
   setStatus(`Connected to ${roomId}`);

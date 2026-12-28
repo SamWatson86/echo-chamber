@@ -462,6 +462,7 @@ function startHeartbeat() {
             if (networkFailure || refreshStatus === 429 || refreshStatus >= 500) return;
           }
           window.EchoWebDiagnosticsRuntime?.invalidateHeartbeat?.();
+          window.EchoTranscribe?.allow(false);
           showSessionExpiredBanner();
         })();
         authRecoveryPromise = recovery;
@@ -472,12 +473,17 @@ function startHeartbeat() {
         return recovery;
       }
       window.EchoWebDiagnosticsRuntime?.invalidateHeartbeat?.();
+      window.EchoTranscribe?.allow(false);
       showSessionExpiredBanner();
       return;
     }
     if (resp.status !== 200) return;
 
     const data = await resp.json().catch(() => null);
+    if (_heartbeatAbort !== heartbeatAbort || heartbeatAbort.signal.aborted) return;
+    if (beatToken === currentAccessToken) {
+      window.EchoTranscribe?.allow(data?.can_transcribe === true);
+    }
     if (data && data.stale === true) {
       hideSessionExpiredBanner();
       window.EchoWebDiagnosticsRuntime?.invalidateHeartbeat?.();
@@ -525,6 +531,7 @@ function startHeartbeat() {
 }
 
 function stopHeartbeat() {
+  window.EchoTranscribe?.reset();
   window.EchoWebDiagnosticsRuntime?.invalidateHeartbeat?.();
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);

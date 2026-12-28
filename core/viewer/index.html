@@ -192,6 +192,7 @@
           <div class="room-actions">
             <div id="shell-overflow-menu" class="shell-overflow-menu">
               <button id="open-admin-dash" type="button" class="hidden" onclick="toggleAdminDash()">Dashboard</button>
+              <button id="open-transcribe" class="hidden" type="button" aria-haspopup="dialog">Transcribe</button>
               <button id="open-settings" type="button" aria-controls="settings-panel" aria-haspopup="dialog" aria-expanded="false" disabled>Settings</button>
               <button id="open-bug-report" type="button" class="bug-report-btn" disabled>Feedback</button>
               <button id="open-updates" type="button">Updates</button>
@@ -827,6 +828,29 @@
     <script src="identity.js?v=0.6.11.1777930912"></script>
     <script src="rnnoise.js?v=0.6.34.1786386773"></script>
     <script src="chimes.js?v=0.6.11.1777930912"></script>
+    <div id="transcribe-notice" class="hidden" role="status">
+      <span>● Sam is transcribing this room</span>
+      <button type="button" class="hidden">View transcript</button>
+    </div>
+    <dialog id="transcribe-dialog" aria-labelledby="transcribe-title">
+      <header>
+        <h2 id="transcribe-title">Transcribe</h2>
+        <button type="button" id="transcribe-close" aria-label="Close transcript">×</button>
+      </header>
+      <p>English microphone audio is processed on the Echo server. Everyone sees a notice. Only you can open the saved text in Echo.</p>
+      <div class="transcribe-actions">
+        <button type="button" id="transcribe-start" class="primary" disabled>Start transcription</button>
+        <button type="button" id="transcribe-stop" class="hidden">Stop transcription</button>
+        <select id="transcribe-history" aria-label="Saved transcripts"></select>
+      </div>
+      <div role="status" id="transcribe-state"></div>
+      <div id="transcribe-lines" tabindex="0" aria-label="Transcript"></div>
+      <footer>
+        <span>Automatic transcripts may contain errors.</span>
+        <button type="button" id="transcribe-save" disabled>Save .txt</button>
+      </footer>
+    </dialog>
+    <script src="transcribe.js?v=2026-12-28.1"></script>
     <script src="room-status.js?v=0.6.11.1777930912"></script>
     <script src="auth.js?v=2026-11-07.files.1"></script>
     <script src="admin-panel.js?v=0.6.2.1775659895"></script>
