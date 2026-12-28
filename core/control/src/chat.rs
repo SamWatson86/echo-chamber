@@ -833,6 +833,7 @@ mod identity_binding_tests {
                 crate::ParticipantBinding { auth_key: "b".repeat(64), auth_id: "auth-alex".into() },
             );
             let state = AppState {
+                transcripts: None,
                 config: Arc::new(config),
                 rooms: Arc::new(Mutex::new(HashMap::new())),
                 participants: Arc::new(Mutex::new(HashMap::new())),

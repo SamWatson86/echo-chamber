@@ -17,6 +17,7 @@ mod rooms;
 mod screen_share_guard;
 pub mod sfu_proxy;
 mod soundboard;
+mod transcribe;
 mod spotify_public_catalog;
 
 use admin::*;
@@ -74,6 +75,7 @@ pub(crate) struct AppState {
     pub(crate) client_stats: Arc<Mutex<HashMap<String, ClientStats>>>,
     pub(crate) joined_at: Arc<Mutex<HashMap<String, u64>>>, // identity -> join timestamp
     pub(crate) session_log_dir: PathBuf,
+    transcripts: Option<Arc<transcribe::Runtime>>,
     pub(crate) stats_history: Arc<Mutex<Vec<StatsSnapshot>>>,
     pub(crate) bug_reports: Arc<Mutex<Vec<BugReport>>>,
     pub(crate) bug_log_dir: PathBuf,
@@ -437,6 +439,12 @@ async fn main() {
                 false
             }
         };
+    let transcript_dir = session_log_dir.join("transcripts");
+    let transcripts = if private_path_isolated("Transcripts", &transcript_dir) {
+        transcribe::Runtime::configured(transcript_dir)
+    } else {
+        None
+    };
     let jam_library_isolated = private_path_isolated("Jam library", &jam_library_dir);
     let jam_history_isolated = private_path_isolated("Jam history", &jam_history_dir);
     let jam_storage_isolated = jam_library_isolated && jam_history_isolated;
@@ -544,6 +552,7 @@ async fn main() {
         .build()
         .expect("build bounded HTTP client");
     let state = AppState {
+        transcripts,
         config: config.clone(),
         rooms: Arc::new(Mutex::new(HashMap::new())),
         participants: Arc::new(Mutex::new(HashMap::new())),
@@ -814,6 +823,9 @@ async fn main() {
     );
     let app = Router::new()
         .route("/", get(root_route))
+        .route("/api/transcripts", get(transcribe::list).post(transcribe::start))
+        .route("/api/transcripts/:id", get(transcribe::read))
+        .route("/api/transcripts/:id/stop", post(transcribe::stop))
         .nest_service(
             "/viewer",
             SetResponseHeaderLayer::overriding(

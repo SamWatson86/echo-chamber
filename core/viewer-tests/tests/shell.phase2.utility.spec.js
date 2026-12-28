@@ -4131,3 +4131,60 @@ test("Stop Music preserves the Jam while exact-host End Jam remains a distinct d
   expect(model.state.active).toBe(false);
   await expect(endJam).toBeHidden();
 });
+
+test("Transcribe separates the public room notice from private controls, history and export", async ({ page }) => {
+  await openPhaseTwoViewer(page);
+  const id = "1798425579-0123456789abcdef";
+  let active = false, saved = false;
+  await page.route("**/api/transcripts**", async route => {
+    const request = route.request();
+    expect(request.headers().authorization).toBe("Bearer phase-2-participant-token");
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST") {
+      active = !path.endsWith("/stop");
+      saved = true;
+      return route.fulfill({ status: 202, json: { id } });
+    }
+    if (path === "/api/transcripts") {
+      return route.fulfill({ json: { active: active ? id : null, ids: saved ? [id] : [] } });
+    }
+    const events = [
+      { kind: "ready", room: "main" },
+      { kind: "line", speaker: "Pat", text: "Second line", at: 1798425589000 },
+      { kind: "line", speaker: "Alex", text: "First <line>", at: 1798425580000 },
+    ];
+    if (!active) events.push({ kind: "done" });
+    return route.fulfill({ json: { active, events, stopping: false } });
+  });
+  const menu = page.locator("#open-transcribe");
+  const notice = page.locator("#transcribe-notice");
+  await page.evaluate(() => window.EchoTranscribe.notice(true));
+  await expect(notice).toBeVisible();
+  await expect(notice.locator("button")).toBeHidden();
+  await page.locator("#shell-more-actions").click();
+  await expect(menu).toBeHidden();
+  await page.evaluate(() => {
+    window.EchoTranscribe.notice(false);
+    window.EchoTranscribe.allow(true);
+  });
+  await menu.click();
+  await page.locator("#transcribe-start").click();
+  await expect(page.locator("#transcribe-state")).toContainText("Live in main");
+  await expect(page.locator("#transcribe-lines strong")).toHaveText(["Alex", "Pat"]);
+  await expect(page.locator("#transcribe-lines time")).toHaveCount(2);
+  await page.evaluate(() => window.EchoTranscribe.notice(true));
+  await page.locator("#transcribe-close").click();
+  expect(active).toBe(true);
+  await notice.locator("button").click();
+  await page.locator("#transcribe-stop").click();
+  await expect(page.locator("#transcribe-state")).toContainText("Saved");
+  const downloading = page.waitForEvent("download");
+  await page.locator("#transcribe-save").click();
+  const download = await downloading;
+  const text = await (await import("node:fs/promises")).readFile(await download.path(), "utf8");
+  expect(text).toMatch(/\[\d\d:\d\d:\d\d\] Alex — First <line>\s+\[\d\d:\d\d:\d\d\] Pat — Second line/);
+  await page.evaluate(() => window.EchoTranscribe.reset());
+  await expect(page.locator("#transcribe-dialog")).toBeHidden();
+  await expect(page.locator("#transcribe-lines")).toBeEmpty();
+  await expect(notice).toBeHidden();
+});

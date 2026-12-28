@@ -210,7 +210,8 @@ pub(crate) async fn participant_heartbeat(
         Some(v) => *v != current_stamp,
         None => true,
     };
-    Ok(Json(serde_json::json!({ "stale": stale })))
+    let can_transcribe = crate::transcribe::is_owner(&state, &identity);
+    Ok(Json(serde_json::json!({ "stale": stale, "can_transcribe": can_transcribe })))
 }
 
 pub(crate) async fn participant_leave(

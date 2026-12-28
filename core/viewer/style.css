@@ -6168,3 +6168,38 @@ body.admin-mode .room-top {
 .files-module-header h3 { margin: 0; }
 .files-module iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 :root[data-ui-shell="v2"] .stage-module-host > .files-module.clubhouse-stage-module { position: static; inset: auto; width: 100%; height: 100%; display: flex; flex-direction: column; padding: 0; }
+
+/* Room-wide recording notice and the owner's private transcript */
+#transcribe-notice:not(.hidden) {
+  position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 12000; display: flex; align-items: center; gap: 10px;
+  width: max-content; max-width: 94vw; padding: 7px 14px;
+  font-size: 13px; font-weight: 600; color: #ffe2dd;
+  border: 1px solid #ba6056; border-radius: 14px; background: #491f24;
+  box-shadow: 0 4px 18px #0005;
+}
+#transcribe-notice button { padding: 4px 8px; font-size: 12px; }
+#transcribe-dialog {
+  width: min(640px, 94vw); max-height: 92dvh; padding: 22px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border-hover);
+  border-radius: var(--radius-lg); box-shadow: 0 18px 80px #0008;
+}
+#transcribe-dialog::backdrop { background: #02060cb3; }
+#transcribe-dialog :is(header, footer, .transcribe-actions) {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; position: static; padding: 0; background: transparent; border: 0;
+}
+#transcribe-dialog h2 { margin: 0; font-size: 22px; }
+#transcribe-dialog :is(p,footer) { font-size: 13px; line-height: 1.5; color: var(--muted); }
+#transcribe-close { font-size: 22px; padding: 2px 10px; }
+#transcribe-history { width: auto; max-width: 100%; }
+#transcribe-stop { background: #812c37; color: white; }
+#transcribe-state { font-size: 14px; margin: 16px 0 10px; }
+#transcribe-lines {
+  height: min(38dvh, 400px); overflow-y: auto; background: #0002;
+  border: 1px solid var(--border); border-radius: 10px; padding: 0 14px; margin-bottom: 14px;
+}
+#transcribe-lines > div { padding: 12px 0; line-height: 1.5; font-size: 15px; overflow-wrap: anywhere; }
+#transcribe-lines > div + div { border-top: 1px solid var(--border); }
+#transcribe-lines strong { display: block; color: var(--accent); font-size: 14px; }
+#transcribe-lines time { float: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
